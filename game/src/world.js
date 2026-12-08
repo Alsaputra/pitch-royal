@@ -135,7 +135,7 @@ export function createWorld(seed) {
     const keeper = players.find((p) => p.team !== teamKey && p.isKeeper);
     const forward = TEAMS[teamKey].attack;
     const side = keeper && keeper.y > centre.y ? -1 : 1;
-    return { x: centre.x + forward * 26, y: centre.y + side * (GOAL.mouth / 2 - 30) };
+    return { x: centre.x + forward * 26, y: centre.y + side * (GOAL.mouth / 2 - 20) };
   }
 
   function kick(player, targetX, targetY, speed, loft) {
@@ -181,7 +181,7 @@ export function createWorld(seed) {
   }
 
   /** Move a player toward (tx, ty) with acceleration, speed cap, stamina and the pitch's bounds. */
-  function steer(player, tx, ty, dt, sprint) {
+  function steer(player, tx, ty, dt, sprint, speedScale = 1) {
     let dx = tx - player.x;
     let dy = ty - player.y;
     const length = Math.hypot(dx, dy);
@@ -194,7 +194,7 @@ export function createWorld(seed) {
       dy = 0;
     }
     const tired = player.stamina < 0.12;
-    const top = (sprint && !tired ? PLAYER.sprint : PLAYER.speed) * (0.55 + 0.45 * player.stamina);
+    const top = (sprint && !tired ? PLAYER.sprint : PLAYER.speed) * speedScale * (0.55 + 0.45 * player.stamina);
     const wantX = dx * top * arrive;
     const wantY = dy * top * arrive;
     const blend = Math.min(1, PLAYER.turn * dt);
@@ -220,9 +220,19 @@ export function createWorld(seed) {
     if (player.isKeeper) {
       const lineX = forward === 1 ? PITCH.x + 30 : PITCH.right - 30;
       const threat = Math.abs(ball.x - lineX) < 190 || ball.owner === null;
-      const targetY = clamp(ball.y, GOAL.top + 18, GOAL.bottom - 18);
+      // While the ball is with an opponent, hold the line between it and the goal centre. Once it is
+      // struck, read its path to the goal line — but at a keeper's pace, not the striker's.
+      const targetY = ball.y;
+      const tracked = clamp(targetY, GOAL.top + 18, GOAL.bottom - 18);
       const rush = distance(ball.x, ball.y, lineX, PITCH.cy) < 78 && ball.owner && ball.owner.team !== player.team;
-      return steer(player, rush ? ball.x - forward * 6 : lineX, rush ? ball.y : clamp(targetY, PITCH.cy - GOAL.mouth / 2 + 12, PITCH.cy + GOAL.mouth / 2 - 12), dt, threat);
+      return steer(
+        player,
+        rush ? ball.x - forward * 6 : lineX,
+        rush ? ball.y : clamp(tracked, PITCH.cy - GOAL.mouth / 2 + 12, PITCH.cy + GOAL.mouth / 2 - 12),
+        dt,
+        threat,
+        PLAYER.keeperSpeed,
+      );
     }
 
     if (isChaser) {
@@ -333,8 +343,8 @@ export function createWorld(seed) {
       const closing = (lineX - ball.x) * Math.sign(ball.vx || 1) > 0 && Math.abs(ball.vx) > 260;
       if (!closing) continue;
       if (Math.abs(ball.x - lineX) > 74) continue;
-      if (Math.abs(ball.y - keeper.y) > 17 + BALL.radius) continue;
-      if (random() > 0.7) continue;
+      if (Math.abs(ball.y - keeper.y) > 10 + BALL.radius) continue;
+      if (random() > 0.62) continue;
       if (keeper.kickCooldown > 0) continue;
       keeper.kickCooldown = 0.5;
       const push = Math.sign(ball.y - PITCH.cy) || (random() < 0.5 ? -1 : 1);
@@ -347,6 +357,20 @@ export function createWorld(seed) {
       return EVENT_SAVE;
     }
     return 0;
+  }
+
+  /**
+   * Put the ball at the owner's feet, a step ahead along his facing. The roll is clamped to the
+   * pitch, so a player on the touchline dribbles along it instead of pushing the ball out of play.
+   */
+  function dribble(owner) {
+    const reach = PLAYER.radius + BALL.radius + 3;
+    ball.x = clamp(owner.x + Math.cos(owner.facing) * reach, PITCH.x + BALL.radius, PITCH.right - BALL.radius);
+    ball.y = clamp(owner.y + Math.sin(owner.facing) * reach, PITCH.y + BALL.radius, PITCH.bottom - BALL.radius);
+    ball.vx = 0;
+    ball.vy = 0;
+    ball.vz = 0;
+    ball.z = 0;
   }
 
   /** A player close enough to the ball takes it, unless it is moving fast or he just kicked it. */
@@ -493,26 +517,18 @@ export function createWorld(seed) {
     events |= contest(dt);
     if (ball.owner && ball.owner.team === 'home' && ball.owner.index === humanIndex) {
       // The human's player has it: dribble follows the human's feet, kicks come from input.
-      ball.x = ball.owner.x + Math.cos(ball.owner.facing) * (PLAYER.radius + BALL.radius + 3);
-      ball.y = ball.owner.y + Math.sin(ball.owner.facing) * (PLAYER.radius + BALL.radius + 3);
-      ball.vx = 0;
-      ball.vy = 0;
+      dribble(ball.owner);
     } else if (ball.owner) {
       events |= playmaker(ball.owner, dt);
-      if (ball.owner && (!ball.owner.isKeeper || state.mode === STATE_PLAY)) {
-        if (ball.owner) {
-          ball.x = ball.owner.x + Math.cos(ball.owner.facing) * (PLAYER.radius + BALL.radius + 3);
-          ball.y = ball.owner.y + Math.sin(ball.owner.facing) * (PLAYER.radius + BALL.radius + 3);
-        }
-      }
+      if (ball.owner && (!ball.owner.isKeeper || state.mode === STATE_PLAY)) dribble(ball.owner);
     }
 
     // Movement: the human's player first (if any), then the AI.
     for (const player of players) {
       if (player.team === 'home' && player.index === humanIndex && input) {
-        const scale = Math.hypot(input.x, input.y) > 1 ? 1 : Math.hypot(input.x, input.y);
-        const dirX = scale > 0 ? input.x / scale : 0;
-        const dirY = scale > 0 ? input.y / scale : 0;
+        const scale = Math.min(1, Math.hypot(input.x, input.y));
+        const dirX = scale > 1e-6 ? input.x / Math.hypot(input.x, input.y) : 0;
+        const dirY = scale > 1e-6 ? input.y / Math.hypot(input.x, input.y) : 0;
         const top = (input.sprint && player.stamina > 0.12 ? PLAYER.sprint : PLAYER.speed) * (0.55 + 0.45 * player.stamina);
         const wantX = dirX * top * scale;
         const wantY = dirY * top * scale;
@@ -540,10 +556,7 @@ export function createWorld(seed) {
 
     if (ball.owner) {
       const owner = ball.owner;
-      if (!(owner.team === 'home' && owner.index === humanIndex)) {
-        ball.x = owner.x + Math.cos(owner.facing) * (PLAYER.radius + BALL.radius + 3);
-        ball.y = owner.y + Math.sin(owner.facing) * (PLAYER.radius + BALL.radius + 3);
-      }
+      if (!(owner.team === 'home' && owner.index === humanIndex)) dribble(owner);
     } else {
       events |= keeperSave();
       const scored = moveBall(dt);

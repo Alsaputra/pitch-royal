@@ -25,8 +25,8 @@ const canvas = document.getElementById('game');
 const renderer = createRenderer(canvas);
 const input = createInput(canvas);
 const audio = createAudio();
-const world = createWorld(seed);
-const humanIndex = defaultIndex(world);
+let world = createWorld(seed);
+let humanIndex = defaultIndex(world);
 
 let screen = SCREEN_TITLE;
 let best = readBest();
@@ -134,17 +134,35 @@ function paintTwice() {
 function stage() {
   if (shot === 'start') {
     screen = SCREEN_TITLE;
+    window.__shotState = { mode: world.state.mode, score: { ...world.state.score }, half: world.state.half, clock: world.state.clock };
     return paintTwice();
   }
   screen = SCREEN_PLAY;
-  world.reset();
-  for (let steps = 0; steps < 60 * 400; steps += 1) {
-    const events = world.step(STEP, autopilot(world, humanIndex), humanIndex);
-    if (shot === 'goal' && events & EVENT_GOAL) break;
-    if (shot === 'end' && events & EVENT_FULL) break;
-    if (shot === 'play' && steps === 60 * 14) break;
+  if (shot === 'goal') {
+    // Not every seed scores, and this scene must be a real goal, never a still of full time. Walk
+    // the seeds from the requested one until a match actually puts the ball in the net.
+    let found = false;
+    for (let attempt = 0; attempt < 32 && !found; attempt += 1) {
+      world = createWorld(seed + attempt);
+      humanIndex = defaultIndex(world);
+      for (let steps = 0; steps < 60 * 400; steps += 1) {
+        const events = world.step(STEP, autopilot(world, humanIndex), humanIndex);
+        if (events & EVENT_GOAL) {
+          found = true;
+          break;
+        }
+        if (events & EVENT_FULL) break;
+      }
+    }
+    if (found) world.state.modeTimer = 1.5;
+  } else {
+    world.reset();
+    for (let steps = 0; steps < 60 * 400; steps += 1) {
+      const events = world.step(STEP, autopilot(world, humanIndex), humanIndex);
+      if (shot === 'end' && events & EVENT_FULL) break;
+      if (shot === 'play' && steps === 60 * 14) break;
+    }
   }
-  if (shot === 'goal') world.state.modeTimer = 1.5;
   window.__shotState = { mode: world.state.mode, score: { ...world.state.score }, half: world.state.half, clock: world.state.clock };
   return paintTwice();
 }
@@ -152,5 +170,18 @@ function stage() {
 if (shot === 'start' || shot === 'play' || shot === 'goal' || shot === 'end') {
   stage();
 } else {
+  // A small debug handle: the page's own state, for testing and for anyone poking at it from the
+  // console. It reads the world; it cannot change it.
+  window.__pitchRoyal = {
+    get state() {
+      return world.state;
+    },
+    get screen() {
+      return screen;
+    },
+    get best() {
+      return best;
+    },
+  };
   requestAnimationFrame(frame);
 }

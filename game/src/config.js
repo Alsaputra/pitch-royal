@@ -30,6 +30,7 @@ export const PLAYER = {
   controlRadius: 21,
   tackleRadius: 24,
   tackleChance: 2.4,
+  keeperSpeed: 0.62,
   staminaDrain: 0.16,
   staminaRecover: 0.24,
 };
@@ -40,7 +41,7 @@ export const BALL = {
   bounce: 0.55,
   gravity: 900,
   maxSpeed: 980,
-  controlSpeed: 620,
+  controlSpeed: 470,
 };
 
 /** Kick power in px/s for a tap pass and a fully charged shot, and how long charging takes. */

@@ -50,11 +50,25 @@ game/src/ai.js       the autopilot that stages the screenshot scenes
 game/src/audio.js    Web Audio kit, whistle and fanfare, no files
 shots.json           the four screenshot scenes (?shot=start|play|goal|end)
 shoot.mjs            drives headless Chrome to retake screenshots/
+test.mjs             headless simulation tests: invariants, determinism, balance
+e2e.mjs              headless browser tests: keys, pause, paint, live state
 vendor/              the kit's dossier library, unchanged
 ```
 
 Screenshots in `screenshots/` are real renders of the game: `1-title.jpg` is the
 cover.
+
+## Tests
+
+```sh
+node test.mjs   # 102 checks: 40 seeded matches to full time, every tick's invariants,
+                # determinism, half/full-time, reset, shots, passes, keeper saves, speed
+node e2e.mjs    # a real Chrome plays the game: keys move the player, the clock runs,
+                # pause stops it, the canvas is painted, all four scenes reach their mode
+```
+
+Both are plain Node with no packages; `e2e.mjs` needs Chrome and finds it at the
+default Windows path or `$CHROME`.
 
 ---
 
